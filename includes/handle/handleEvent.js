@@ -11,9 +11,8 @@ module.exports = function ({ api, models, Users, Threads, Currencies }) {
         const { allowInbox, DeveloperMode } = global.config;
 
         let { senderID, threadID } = event;
-
-        senderID = String(senderID || "");
-        threadID = String(threadID || "");
+        senderID = String(senderID);
+        threadID = String(threadID);
 
         if (
             userBanned.has(senderID) ||
@@ -25,27 +24,18 @@ module.exports = function ({ api, models, Users, Threads, Currencies }) {
             event.logMessageType = "change_thread_image";
         }
 
-        // Needed for event files that listen to normal event.type values
-        // Example: message, message_reply, message_unsend
-        if (!event.logMessageType && event.type) {
-            event.logMessageType = event.type;
-        }
-
         for (const [key, value] of events.entries()) {
-            if (!value.config || !Array.isArray(value.config.eventType)) continue;
-
             if (value.config.eventType.indexOf(event.logMessageType) !== -1) {
                 const eventRun = events.get(key);
 
                 try {
-                    const Obj = {
-                        api,
-                        event,
-                        models,
-                        Users,
-                        Threads,
-                        Currencies
-                    };
+                    const Obj = {};
+                    Obj.api = api;
+                    Obj.event = event;
+                    Obj.models = models;
+                    Obj.Users = Users;
+                    Obj.Threads = Threads;
+                    Obj.Currencies = Currencies;
 
                     eventRun.run(Obj);
 
