@@ -1,24 +1,11 @@
 "use strict";
 
-const MAX_CACHE = 1000;
+const MAX_CACHE = 2000;
 const CACHE_TTL = 1000 * 60 * 60 * 6; // 6 hours
 
 if (!global.resendMessageCache) global.resendMessageCache = new Map();
 
-function getThreadData(threadID) {
-    try {
-        if (global.data && global.data.threadData && global.data.threadData instanceof Map) {
-            return global.data.threadData.get(String(threadID)) || {};
-        }
-    } catch (_) {}
-
-    return {};
-}
-
-function isResendEnabled(threadID) {
-    const data = getThreadData(threadID);
-    return data && data.resend === true;
-}
+console.log("[RESEND EVENT] Loaded resend event handler");
 
 function cleanupCache() {
     const now = Date.now();
@@ -34,6 +21,55 @@ function cleanupCache() {
         if (!firstKey) break;
         global.resendMessageCache.delete(firstKey);
     }
+}
+
+async function getThreadData(threadID, Threads) {
+    try {
+        if (global.data && global.data.threadData && global.data.threadData instanceof Map) {
+            const data = global.data.threadData.get(String(threadID));
+            if (data) return data;
+        }
+    } catch (_) {}
+
+    try {
+        if (Threads && typeof Threads.getData === "function") {
+            const threadData = await Threads.getData(threadID);
+            return threadData && threadData.data ? threadData.data : {};
+        }
+    } catch (_) {}
+
+    return {};
+}
+
+async function isResendEnabled(threadID, Threads) {
+    const data = await getThreadData(threadID, Threads);
+    return data && data.resend === true;
+}
+
+async function getName(api, Users, userID) {
+    try {
+        if (Users && typeof Users.getNameUser === "function") {
+            return await Users.getNameUser(userID);
+        }
+    } catch (_) {}
+
+    try {
+        const info = await api.getUserInfo(userID);
+        return info && info[userID] && info[userID].name ? info[userID].name : userID;
+    } catch (_) {
+        return userID;
+    }
+}
+
+function pickOriginalMessageID(event) {
+    return String(
+        event.messageIDToDelete ||
+        event.deletedMessageID ||
+        event.unsendMessageID ||
+        event.messageID ||
+        event.message?.messageID ||
+        ""
+    );
 }
 
 function getAttachmentInfo(attachments = []) {
@@ -53,41 +89,27 @@ function getAttachmentInfo(attachments = []) {
     })).filter(a => a.type || a.url);
 }
 
-async function getName(api, Users, userID) {
-    try {
-        if (Users && typeof Users.getNameUser === "function") {
-            return await Users.getNameUser(userID);
-        }
-    } catch (_) {}
-
-    try {
-        const info = await api.getUserInfo(userID);
-        return info && info[userID] && info[userID].name ? info[userID].name : userID;
-    } catch (_) {
-        return userID;
-    }
-}
-
 module.exports.config = {
     name: "resend",
-    version: "1.0.0",
+    version: "1.0.1",
     hasPermssion: 0,
     credits: "Custom",
     description: "Resend deleted/unsent messages when /resend is enabled",
     eventType: ["message", "message_reply", "message_unsend"]
 };
 
-module.exports.run = async function ({ api, event, Users }) {
+module.exports.run = async function ({ api, event, Threads, Users }) {
     try {
         if (!event || !event.threadID) return;
 
-        const threadID = String(event.threadID);
         const type = event.type || event.logMessageType;
+        const threadID = String(event.threadID);
 
         cleanupCache();
 
+        // Cache all normal messages. We check /resend on/off only when unsend happens.
+        // This avoids cache failing when threadData is not updated in global map yet.
         if (type === "message" || type === "message_reply") {
-            if (!isResendEnabled(threadID)) return;
             if (!event.messageID || !event.senderID) return;
 
             try {
@@ -112,19 +134,34 @@ module.exports.run = async function ({ api, event, Users }) {
         }
 
         if (type === "message_unsend") {
-            if (!isResendEnabled(threadID)) return;
+            console.log("[RESEND EVENT] message_unsend received:", JSON.stringify({
+                threadID: event.threadID,
+                senderID: event.senderID,
+                messageID: event.messageID,
+                messageIDToDelete: event.messageIDToDelete,
+                deletedMessageID: event.deletedMessageID,
+                unsendMessageID: event.unsendMessageID,
+                keys: Object.keys(event)
+            }));
 
-            const messageID = String(
-                event.messageID ||
-                event.messageIDToDelete ||
-                event.deletedMessageID ||
-                ""
-            );
+            const enabled = await isResendEnabled(threadID, Threads);
+            if (!enabled) {
+                console.log("[RESEND EVENT] Resend is OFF for thread:", threadID);
+                return;
+            }
 
-            if (!messageID) return;
+            const messageID = pickOriginalMessageID(event);
+            if (!messageID) {
+                console.log("[RESEND EVENT] No original message ID found");
+                return;
+            }
 
             const cached = global.resendMessageCache.get(messageID);
-            if (!cached) return;
+            if (!cached) {
+                console.log("[RESEND EVENT] Cache miss for messageID:", messageID);
+                console.log("[RESEND EVENT] Cache size:", global.resendMessageCache.size);
+                return;
+            }
 
             const senderName = await getName(api, Users, cached.senderID);
 
@@ -153,6 +190,6 @@ module.exports.run = async function ({ api, event, Users }) {
             });
         }
     } catch (err) {
-        console.error("[Resend Event Error]", err);
+        console.error("[RESEND EVENT ERROR]", err);
     }
 };
