@@ -485,8 +485,8 @@ app.post('/api/groupfiles/bulk-delete', requireAuth, requirePermission(2), (req,
 });
 // Multiple upload
 // Multiple upload for group files
-const groupUpload = multer({ dest: boxExportPath });
-app.post('/api/groupfiles/upload', requireAuth, requirePermission(2), groupUpload.array('files', 20), (req, res) => {
+const groupFileUpload = multer({ dest: boxExportPath });
+app.post('/api/groupfiles/upload', requireAuth, requirePermission(2), groupFileUpload.array('files', 20), (req, res) => {
     try {
         if (!req.files || req.files.length === 0) {
             return res.status(400).json({ error: 'No files uploaded' });
